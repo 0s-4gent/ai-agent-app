@@ -1,0 +1,5 @@
+# Replace the domain with the DNS name that points to this OCI VM.
+# Caddy obtains and renews HTTPS certificates automatically.
+auraai.example.com {
+    reverse_proxy 127.0.0.1:8000
+}

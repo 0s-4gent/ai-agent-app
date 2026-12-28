@@ -1,0 +1,21 @@
+[Unit]
+Description=AuraAI personal AI application
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=auraai
+Group=auraai
+WorkingDirectory=/opt/auraai
+EnvironmentFile=/opt/auraai/.env
+Environment=DATA_DIR=/opt/auraai/backend/data
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/opt/auraai/.venv/bin/uvicorn app.main:app --app-dir backend --host 127.0.0.1 --port 8000
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

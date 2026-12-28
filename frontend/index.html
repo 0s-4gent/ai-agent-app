@@ -1,0 +1,220 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#171a2b">
+  <meta name="description" content="AuraAI — your calm, capable personal AI assistant.">
+  <title>AuraAI</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <div id="auth-screen" class="auth-screen hidden">
+    <div class="auth-card">
+      <div class="brand-mark large">A</div>
+      <p class="eyebrow">YOUR PERSONAL AI, WITH YOU</p>
+      <h1>Meet AuraAI.</h1>
+      <p class="muted">A calm space for ideas, tasks, voice conversations, and the apps you already use.</p>
+      <button id="google-login" class="primary wide">Continue with Google / Gmail <span>→</span></button>
+      <button id="demo-login" class="secondary wide">Explore the demo</button>
+      <p id="auth-note" class="fine-print">Sign in with your Gmail address to begin. Demo mode is for exploring the app.</p>
+    </div>
+    <div class="auth-glow" aria-hidden="true"></div>
+  </div>
+
+  <div id="app-shell" class="app-shell hidden">
+    <aside class="sidebar" id="sidebar">
+      <div class="sidebar-top">
+        <div class="brand"><div class="brand-mark">A</div><div><strong>AuraAI</strong><small>personal intelligence</small></div></div>
+        <button class="icon-button mobile-close" id="close-sidebar" aria-label="Close menu">×</button>
+      </div>
+      <button class="new-chat" id="new-chat"><span>＋</span> New conversation</button>
+      <div class="side-label">CONVERSATIONS</div>
+      <nav id="conversation-list" class="conversation-list" aria-label="Conversations"></nav>
+      <div class="sidebar-bottom">
+        <button class="side-link" id="open-settings"><span>⚙</span> Settings</button>
+        <button class="side-link" id="logout"><span>↪</span> Log out</button>
+        <div class="profile-chip"><div class="avatar" id="profile-avatar">A</div><div class="profile-copy"><strong id="profile-name">Aura user</strong><small id="profile-email">Signed in</small></div></div>
+      </div>
+    </aside>
+
+    <main class="main-panel">
+      <header class="topbar">
+        <button class="icon-button menu-button" id="open-sidebar" aria-label="Open menu">☰</button>
+        <div class="agent-presence"><span class="presence-dot"></span><div><strong>Aura</strong><small id="agent-status">ready to help</small></div></div>
+        <div class="topbar-actions">
+          <button class="soft-button" id="voice-toggle" title="Start voice conversation"><span class="voice-icon">◉</span><span class="button-label">Voice</span></button>
+          <button class="soft-button" id="call-me" title="Have Aura call you in the app"><span>☎</span><span class="button-label">Call me</span></button>
+          <button class="icon-button" id="top-settings" aria-label="Settings">⚙</button>
+        </div>
+      </header>
+
+      <section id="chat-area" class="chat-area" aria-live="polite">
+        <div id="welcome" class="welcome">
+          <div class="welcome-orb">A</div>
+          <p class="eyebrow">NAMASTE, I’M AURA</p>
+          <h2>What can I help you with?</h2>
+          <p>Ask a question, plan your day, or bring your favourite apps together.</p>
+          <div class="suggestions">
+            <button data-prompt="Help me plan a productive day in Kolkata">Plan my day</button>
+            <button data-prompt="Explain a complex idea in simple words">Explain simply</button>
+            <button data-prompt="Connect my apps and show my plugins">My connected apps</button>
+            <button data-prompt="Call me so we can talk with voice">Talk with voice</button>
+          </div>
+        </div>
+        <div id="messages" class="messages"></div>
+      </section>
+
+      <footer class="composer-wrap">
+        <div id="voice-listening" class="voice-listening hidden"><span class="listening-dot"></span> Listening… speak naturally</div>
+        <form id="composer" class="composer">
+          <button type="button" class="composer-icon" id="composer-voice" aria-label="Voice input">◉</button>
+          <textarea id="message-input" rows="1" placeholder="Message Aura…" aria-label="Message Aura"></textarea>
+          <button type="submit" class="send-button" id="send-button" aria-label="Send message">↑</button>
+        </form>
+        <p class="composer-note">Aura can make mistakes. Check important information.</p>
+      </footer>
+    </main>
+  </div>
+
+  <div id="settings-modal" class="modal hidden" role="dialog" aria-modal="true" aria-label="Settings">
+    <div class="modal-backdrop" data-close="settings"></div>
+    <div class="settings-card">
+      <div class="modal-header"><div><p class="eyebrow">MAKE IT YOURS</p><h2>Settings</h2></div><button class="icon-button" data-close="settings" aria-label="Close settings">×</button></div>
+      <div class="settings-tabs" role="tablist">
+        <button class="tab active" data-tab="general">General</button>
+        <button class="tab" data-tab="plugins">Plugins</button>
+        <button class="tab" data-tab="agents">Agents & models</button>
+        <button class="tab" data-tab="skills">Skills & self-modify</button>
+      </div>
+      <div class="settings-body">
+        <section id="tab-general" class="tab-panel">
+          <h3>Your experience</h3>
+          <p class="muted">Choose how Aura looks and speaks. These preferences stay in this app.</p>
+          <label class="field-label" for="accent-select">Accent colour</label>
+          <select id="accent-select" class="input"><option value="violet">Soft violet</option><option value="blue">Clear blue</option><option value="green">Fresh green</option><option value="rose">Warm rose</option></select>
+          <label class="field-label" for="voice-select">Indian English voice</label>
+          <select id="voice-select" class="input"><option value="auto">Automatic (best available en-IN voice)</option></select>
+          <label class="toggle-row"><span><strong>Compact mode</strong><small>Reduce spacing for smaller screens</small></span><input id="compact-toggle" type="checkbox"></label>
+          <label class="toggle-row"><span><strong>Speak replies</strong><small>Use your device’s voice for Aura’s answers</small></span><input id="speak-toggle" type="checkbox" checked></label>
+          <button id="save-general" class="primary">Save preferences</button>
+        </section>
+        <section id="tab-plugins" class="tab-panel hidden">
+          <div class="section-heading"><div><h3>Connected apps</h3><p class="muted">Connect only the apps you want Aura to help with.</p></div><span class="pill">10 apps</span></div>
+          <div id="plugin-list" class="plugin-grid"></div>
+        </section>
+        <section id="tab-agents" class="tab-panel hidden">
+          <div class="section-heading"><div><h3>Agents & models</h3><p class="muted">Add free or self-hosted OpenAI-compatible endpoints.</p></div><button id="add-agent" class="secondary small">＋ Add agent</button></div>
+          <div class="main-model-card routing-card">
+            <div class="section-heading"><div><strong>Smart free routing</strong><p class="muted">Aura chooses a real model, switches on limits, or follows your manual choice.</p></div><span id="routing-status" class="pill">auto</span></div>
+            <div class="routing-controls">
+              <label class="field-label" for="routing-mode">Mode</label>
+              <select id="routing-mode" class="input"><option value="auto">Automatic · best available</option><option value="manual">Manual · chosen provider</option></select>
+              <label class="field-label" for="routing-provider">Provider</label>
+              <select id="routing-provider" class="input"><option value="auto">Automatic for each task</option></select>
+              <label class="toggle-row"><span><strong>Automatic fallback</strong><small>Try another real route when a provider is limited or unavailable</small></span><input id="routing-fallback" type="checkbox" checked></label>
+              <label class="toggle-row"><span><strong>Allow offline demo fallback</strong><small>Only for UI testing; never used as a normal AI response</small></span><input id="routing-demo" type="checkbox"></label>
+            </div>
+            <button id="save-routing" class="secondary small">Save routing</button>
+            <p class="privacy-note">Free anonymous gateways can have rate limits and may log prompts. For sensitive work, use a local/private endpoint.</p>
+          </div>
+          <div class="section-heading provider-heading"><div><h3>Providers</h3><p class="muted">Test a route or choose it manually.</p></div><button id="add-provider" class="secondary small">＋ Add provider</button></div>
+          <div id="provider-list" class="provider-list"></div>
+          <div class="divider"></div>
+          <div class="main-model-card">
+            <div class="section-heading"><div><strong>Custom main endpoint</strong><p class="muted">Optional: Ollama, vLLM, Open WebUI, or another compatible server.</p></div><span class="pill">self-hosted</span></div>
+            <label class="field-label" for="main-model-url">Base URL</label><input id="main-model-url" class="input" placeholder="https://your-model-server.example/v1">
+            <label class="field-label" for="main-model-name">Model name</label><input id="main-model-name" class="input" placeholder="qwen3-8b">
+            <label class="field-label" for="main-model-key">API key <span class="optional">(if required)</span></label><input id="main-model-key" type="password" class="input" placeholder="Leave blank to keep saved key">
+            <label class="toggle-row"><span><strong>Enable custom endpoint</strong><small>Add it to the smart router</small></span><input id="main-model-enabled" type="checkbox"></label>
+            <label class="toggle-row"><span><strong>Allow keyless endpoint</strong><small>Only for a trusted local/private server</small></span><input id="main-model-allow-no-key" type="checkbox"></label>
+            <button id="save-main-model" class="secondary small">Save custom endpoint</button>
+          </div>
+          <div class="divider"></div>
+          <div id="agent-list" class="agent-list"></div>
+          <div class="info-note">Open WebUI, OpenHands, Hermes, and Qwen can be connected here. Keep endpoints private and use HTTPS in production.</div>
+        </section>
+        <section id="tab-skills" class="tab-panel hidden">
+          <div class="section-heading"><div><h3>Skills & self-modify</h3><p class="muted">Review what Aura has learned and shape its behaviour.</p></div></div>
+          <label class="field-label" for="persona-input">Aura’s persona</label>
+          <textarea id="persona-input" class="input textarea" rows="3" placeholder="For example: warm, practical, and encouraging"></textarea>
+          <button id="save-persona" class="secondary small">Save persona</button>
+          <div class="divider"></div>
+          <div class="section-heading"><h3>Saved skills</h3><button id="add-skill" class="secondary small">＋ New skill</button></div>
+          <div id="skill-list" class="skill-list"></div>
+          <div class="info-note">Self-modification changes Aura’s persona, preferences, and skills—not your operating system or app source code.</div>
+        </section>
+      </div>
+    </div>
+  </div>
+
+  <div id="agent-modal" class="modal hidden" role="dialog" aria-modal="true" aria-label="Agent settings">
+    <div class="modal-backdrop" data-close="agent"></div>
+    <div class="small-card">
+      <div class="modal-header"><h2 id="agent-modal-title">Agent settings</h2><button class="icon-button" data-close="agent">×</button></div>
+      <form id="agent-form">
+        <input type="hidden" id="agent-id">
+        <label class="field-label">Name</label><input id="agent-name" class="input" required>
+        <label class="field-label">Type</label><select id="agent-kind" class="input"><option value="model">Model endpoint</option><option value="openwebui">Open WebUI</option><option value="openhands">OpenHands</option><option value="hermes">Hermes Agent</option></select>
+        <label class="field-label">Base URL</label><input id="agent-url" class="input" placeholder="https://your-server.example/v1">
+        <label class="field-label">Model name</label><input id="agent-model" class="input" placeholder="qwen3-8b">
+        <label class="field-label">API key <span class="optional">(optional for local servers)</span></label><input id="agent-key" type="password" class="input" placeholder="Leave blank to keep existing key">
+        <label class="toggle-row"><span><strong>Enabled</strong><small>Aura can delegate tasks to this agent</small></span><input id="agent-enabled" type="checkbox"></label>
+        <div class="form-actions"><button type="button" class="danger secondary" id="delete-agent">Delete</button><button type="submit" class="primary">Save agent</button></div>
+      </form>
+    </div>
+  </div>
+
+  <div id="provider-modal" class="modal hidden" role="dialog" aria-modal="true" aria-label="Provider settings">
+    <div class="modal-backdrop" data-close="provider"></div>
+    <div class="small-card">
+      <div class="modal-header"><h2 id="provider-modal-title">Provider settings</h2><button class="icon-button" data-close="provider">×</button></div>
+      <form id="provider-form">
+        <input type="hidden" id="provider-key">
+        <label class="field-label">Display name</label><input id="provider-name" class="input" required>
+        <label class="field-label">Base URL</label><input id="provider-url" class="input" placeholder="https://provider.example/v1" required>
+        <label class="field-label">Model name</label><input id="provider-model" class="input" required placeholder="model-name">
+        <label class="field-label">API key <span class="optional">(leave blank to keep saved key)</span></label><input id="provider-key-value" type="password" class="input">
+        <label class="toggle-row"><span><strong>Clear saved key</strong><small>Remove the stored credential; blank alone keeps it</small></span><input id="provider-clear-key" type="checkbox"></label>
+        <label class="toggle-row"><span><strong>Enabled</strong><small>Include this route in automatic routing</small></span><input id="provider-enabled" type="checkbox"></label>
+        <label class="toggle-row"><span><strong>Anonymous / keyless route</strong><small>Use only for providers that explicitly allow it</small></span><input id="provider-anonymous" type="checkbox"></label>
+        <label class="toggle-row"><span><strong>Allow keyless endpoint</strong><small>For trusted local servers only</small></span><input id="provider-allow-no-key" type="checkbox"></label>
+        <label class="toggle-row"><span><strong>Supports tool calls</strong><small>Allow Aura to use plugins and sub-agents</small></span><input id="provider-tools" type="checkbox" checked></label>
+        <div class="form-actions"><button type="button" class="secondary" id="test-provider">Test provider</button><button type="submit" class="primary">Save provider</button></div>
+      </form>
+    </div>
+  </div>
+
+  <div id="skill-modal" class="modal hidden" role="dialog" aria-modal="true" aria-label="Skill editor">
+    <div class="modal-backdrop" data-close="skill"></div>
+    <div class="small-card">
+      <div class="modal-header"><h2>Skill editor</h2><button class="icon-button" data-close="skill">×</button></div>
+      <form id="skill-form"><input type="hidden" id="skill-original-name">
+        <label class="field-label">Skill name</label><input id="skill-name" class="input" required placeholder="weekly_planner">
+        <label class="field-label">Instructions</label><textarea id="skill-content" class="input textarea" rows="7" required placeholder="When the user asks for a plan, …"></textarea>
+        <div class="form-actions"><button type="button" class="secondary" data-close="skill">Cancel</button><button type="submit" class="primary">Save skill</button></div>
+      </form>
+    </div>
+  </div>
+
+  <div id="confirmation-modal" class="modal hidden" role="dialog" aria-modal="true" aria-label="Confirm app action">
+    <div class="modal-backdrop" data-close="confirmation"></div>
+    <div class="small-card confirmation-card">
+      <div class="modal-header"><div><p class="eyebrow">YOUR PERMISSION</p><h2>Approve this action?</h2></div><button class="icon-button" data-close="confirmation">×</button></div>
+      <p class="muted">Aura wants to make a change in a connected app. Nothing is sent until you approve it.</p>
+      <div class="confirmation-details"><strong id="confirmation-plugin">Connected app</strong><p id="confirmation-summary"></p></div>
+      <div class="form-actions"><button id="decline-confirmation" class="secondary">Decline</button><button id="approve-confirmation" class="primary">Approve action</button></div>
+    </div>
+  </div>
+
+  <div id="call-modal" class="modal hidden" role="dialog" aria-modal="true" aria-label="Incoming call">
+    <div class="modal-backdrop"></div>
+    <div class="call-card"><div class="call-avatar">A</div><p class="eyebrow">AURAAI</p><h2 id="call-title">Incoming call</h2><p id="call-reason" class="muted">Aura would like to talk with you.</p><div id="call-actions" class="call-actions"><button id="decline-call" class="danger secondary">Decline</button><button id="accept-call" class="primary">Accept voice call</button></div><button id="end-call" class="secondary hidden">End call</button></div>
+  </div>
+
+  <div id="toast" class="toast hidden" role="status"></div>
+  <script src="/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,12 @@
+{
+  "name": "AuraAI — personal intelligence",
+  "short_name": "AuraAI",
+  "description": "A calm, capable personal AI assistant with voice and connected apps.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f6f7fb",
+  "theme_color": "#191b2d",
+  "icons": [
+    { "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+  ]
+}
