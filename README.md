@@ -12,7 +12,7 @@ A lightweight, free/open-source personal AI app with a clean PWA, Gmail sign-in,
 - **Sub-agents** — configurable Open WebUI, OpenHands Agent Canvas, Hermes Agent, and Qwen-compatible endpoints.
 - **Plugins** — Gmail, Drive, Docs, Sheets, Slides, Calendar, Dropbox, Notion, Linear, and Supabase.
 - **Voice** — Chrome/Edge Web Speech recognition with `en-IN`, browser speech synthesis with the best available Indian English voice, and in-app incoming-call controls.
-- **Self-modify** — Aura can edit its persona, small UI/voice preferences, and reusable skills through a restricted JSON/skills interface. It cannot run arbitrary shell commands or rewrite source code.
+- **Self-modify** — Aura can edit its persona, small UI/voice preferences, and reusable skills through a restricted JSON/skills interface. App source changes use a separate review-only unified-diff workflow: Aura proposes, you approve, and nothing is applied automatically. It cannot run arbitrary shell commands.
 
 ## PWA, accessibility, and voice privacy
 
@@ -88,9 +88,9 @@ AuraAI uses real **OpenAI-compatible `/chat/completions`** APIs; it does not sim
 - **Best per task:** the built-in routes have different task weights. You can also add custom routes and use the same routing panel.
 - **Test:** the **Test** button makes a real request and reports the provider's response or error. A configured route is not a guarantee of quota.
 
-Built-in routes currently include Free.ai, Kilo Auto Free, Pollinations Classic, LLM7, OVH AI Endpoints, and local Ollama. Free.ai, Kilo, and Pollinations Classic returned real keyless responses during the 2026-12-28 smoke test; LLM7 and OVH were rate/model limited at probe time. These are point-in-time gateway behaviors, not contractual quotas. Ollama is disabled until its local server and model are ready.
+Built-in routes include Free.ai, Kilo Auto Free, Pollinations Classic, LLM7, OVH AI Endpoints, optional keyed Groq and OpenRouter free tiers, and local Ollama. On 2026-12-28, Free.ai returned a real `AURA_READY` test response. OVH returned an upstream `API rate limit exceeded` response, and LLM7 reported `insufficient_quota`; both were shown as cooling down with their real errors. These are point-in-time gateway behaviors, not contractual quotas. Ollama is disabled until its local server and model are ready.
 
-For additional free or paid providers, click **Add provider** and enter any compatible endpoint. For example, Groq, OpenRouter, Cloudflare Workers AI, Together.ai, Fireworks, and Hugging Face can be added with their current model and API key. Check each provider's current free tier and terms; “free software” does not necessarily mean free tokens or hardware. You can also set `AURA_PROVIDERS_JSON` in `.env` for several keyed routes.
+For additional free or paid providers, click **Add provider** and enter any compatible endpoint. Groq and OpenRouter are included as optional keyed routes; set `GROQ_API_KEY`/`GROQ_MODEL` or `OPENROUTER_API_KEY`/`OPENROUTER_MODEL` in `.env`, or use **Add provider** for Cloudflare Workers AI, Together.ai, Fireworks, Hugging Face, and other compatible services. Check each provider's current free tier and terms; “free software” does not necessarily mean free tokens or hardware. You can also set `AURA_PROVIDERS_JSON` in `.env` for several keyed routes.
 
 **Privacy:** anonymous public gateways may log or cache prompts. Do not send secrets or sensitive personal data through them. For sensitive work, use a local/private endpoint and your own credentials.
 
@@ -126,8 +126,9 @@ The default voice path uses the browser, so it works without a paid TTS account:
 
 1. Use Chrome or Edge on a device with a microphone.
 2. Click **Voice** or the microphone button and allow microphone access.
-3. Speak in Indian English (`en-IN`). Your words are sent as a normal chat message.
-4. Aura's reply is read using the best available `en-IN` voice, with `en-GB`/`en` fallback.
+3. Speak in Indian English (`en-IN`). Aura waits for a complete utterance instead of sending each pause as a separate message.
+4. Aura's reply is read using the best available `en-IN` voice, with `en-GB`/`en` fallback. Emojis, symbols, URLs, and code blocks are removed from the spoken text.
+5. Click **Stop voice** at any time to stop speech. After the reply, the microphone becomes available again; use **Stop mic** when you want to end voice input.
 
 **Call me** and Aura's `call_user` tool ring the in-app call UI over a user-scoped WebSocket. Accept to start voice conversation. This is an **in-app voice call**, not a PSTN/SIP call to a telephone number. A real phone-number call requires an additional telephony provider and phone number; no such provider is hidden in this free app.
 
@@ -135,7 +136,17 @@ For server-side TTS, set `TTS_BASE_URL` to a Kokoro-compatible service exposing 
 
 ## Self-modification and safety
 
-Aura can update its own **persona**, **accent/voice/compact preferences**, and **saved skills**. These changes are stored per user under `backend/data/profiles/` and in SQLite. Source-code changes are deliberately not allowed from a chat message. Review **Settings → Skills & self-modify** to inspect or edit them.
+Aura can update its own **persona**, **accent/voice/compact preferences**, and **saved skills**. These changes are stored per user under `backend/data/profiles/` and in SQLite. Review **Settings → Skills & self-modify** to inspect or edit them.
+
+### Request a reviewed app-code change
+
+1. Open **Settings → Skills & self-modify**.
+2. Under **Request an app code change**, describe the change in plain language, then click **Ask Aura for a reviewed diff**.
+3. When Aura proposes a change, a **Proposed code change** dialog opens. Read the exact unified diff and the file path. **Nothing has changed yet.**
+4. Click **Decline — keep current code** to cancel, or **Approve and apply** to authorize that exact edit. The server checks the path, diff context, and file hash again before writing.
+5. Restart AuraAI after a backend edit, or refresh the browser after a frontend edit. If the file changed while you were reviewing, Aura must propose a fresh diff.
+
+Only existing source files in the app's allowlist can be patched. New/deleted files, path traversal, symlinks, malformed hunks, shell commands, and secret changes are rejected. The model cannot write source files or execute commands itself. Source edits in Docker are inside the container; use a persistent source mount or rebuild if you want them to survive container replacement.
 
 Do not expose the demo login or a keyless model endpoint publicly. Set `ENABLE_DEV_LOGIN=false` in production, use HTTPS, keep `SECRET_KEY` private, and put API keys in environment variables or a secret manager.
 
@@ -144,6 +155,30 @@ Do not expose the demo login or a keyless model endpoint publicly. Set `ENABLE_D
 For an always-on `$0` host, **Oracle Cloud Infrastructure Always Free** is the selected hosting choice. Create an Always Free Arm VM only after checking the [official Oracle Always Free documentation](https://docs.oracle.com/en-us/iaas/Content/FreeTier/freetier_topic-Always_Free_Resources.htm) and your tenancy's current OCPU/memory/hour allowances; limits can change and account verification may be required. Do not assume that a large model can run on the VM.
 
 For a simple managed deployment, Render or a similar service can run the included `Dockerfile`; free instances may sleep. A large Qwen model should run on separate hardware or a provider endpoint—not on a small free web VM.
+
+### Render Free backup (configured)
+
+[`render.yaml`](render.yaml) is a Render Blueprint for one free Docker web service with the health check at `/api/health` and every secret left to the dashboard. It is set to the `backup` role on purpose, because a free Render service has **no persistent disk**: its SQLite file is erased on every deploy, restart and sleep. The image now honours `$PORT`, and AuraAI falls back to Render's `RENDER_EXTERNAL_URL` when `PUBLIC_BASE_URL` is unset, so the first deploy gets correct OAuth redirects and secure cookies with no extra configuration. Free services sleep after 15 quiet minutes and wake on the next request, about a minute later.
+
+### blitz.cloud (existing primary)
+
+The existing deployment at `https://0s-4gent.prod.page` builds this repository through [`.github/workflows/blitz-cloud.yml`](.github/workflows/blitz-cloud.yml). The same `Dockerfile` works there unchanged (port 8000). A free blitz.cloud app sleeps after 30 minutes without a browser visit, and programmatic requests do **not** wake it.
+
+### Backups and failover
+
+[`deploy/README.md`](deploy/README.md) is the runbook: what each free host really does, how to configure Render and blitz.cloud, what breaks when you switch hosts (separate SQLite databases, per-host OAuth callbacks), and a review of the app's automatic model-provider failover.
+
+Three different things are called "failover", and only the first is automatic without extra services:
+
+1. **Model-provider failover** — inside the app: the next real route is tried after a quota, rate-limit, authentication or server failure, with short cooldowns per route.
+2. **Manual host switch** — open the backup address directly. Each host has its own database, so conversations and plugin connections do not follow you.
+3. **Automatic host failover** — needs an edge proxy in front of both hosts. [`deploy/failover/`](deploy/failover/README.md) contains an optional, untested Cloudflare Worker template for that.
+
+`.github/workflows/deploy-check.yml` probes any list of hosts on demand and reports each one's platform, role and version from `GET /api/health`.
+
+### Android wrapper
+
+There is **no APK in this repository and no verified build**. [`deploy/android/README.md`](deploy/android/README.md) reviews the two options and recommends a Trusted Web Activity over a Capacitor WebView, because Android WebView has no Web Speech recognition and Google blocks sign-in inside embedded WebViews. The server side is now ready for it: PNG icons, a complete manifest, and `GET /.well-known/assetlinks.json` generated from `ANDROID_PACKAGE_NAME` and `ANDROID_SHA256_CERT_FINGERPRINT`.
 
 ### Oracle Always Free deployment
 
@@ -177,17 +212,42 @@ OCI-ready templates are included in [`deploy/oracle/`](deploy/oracle/README.md):
 - `GET/POST /api/agents`, `PUT/DELETE /api/agents/{id}`
 - `GET/PUT /api/settings`, `GET/POST /api/skills`
 - `POST /api/agent/self-modify`, `POST /api/agent/call`
+- `POST /api/agent/code-patch`, `POST /api/agent/code-patches/{id}/approve`, `POST /api/agent/code-patches/{id}/decline` (review-only source diffs)
+- `GET /.well-known/assetlinks.json` (Android wrapper; empty until configured)
 - `WS /api/ws/events`, `WS /api/ws/voice`
+
+`GET /api/health` is the probe for every host. It does no database or network work, so a cold instance answers as soon as the process is up, and it reports `platform`, `deploy_role` (`AURAAI_DEPLOY_ROLE=primary|backup`), `public_base_url` and whether Android app links are configured.
 
 ## Project layout
 
 ```text
 ai-agent-app/
 ├── backend/app/          # FastAPI, SQLite, auth, agent, plugins
+├── backend/tests/        # offline failover and code-diff guard tests (stdlib unittest)
 ├── frontend/             # dependency-free PWA
-├── Dockerfile
+├── Dockerfile            # honours $PORT; health check follows it
 ├── docker-compose.yml
-├── deploy/oracle/        # OCI VM, systemd, and HTTPS deployment templates
+├── render.yaml           # Render Free blueprint (backup host)
+├── deploy/
+│   ├── README.md         # hosts, backups, failover runbook, provider review
+│   ├── oracle/           # OCI VM, systemd, and HTTPS deployment templates
+│   ├── failover/         # optional Cloudflare Worker edge-failover template
+│   └── android/          # Android wrapper review and TWA build path
+├── .github/workflows/    # blitz.cloud build + on-demand host probe
 ├── run.sh
 └── README.md
 ```
+
+## Tests
+
+The routing and diff-guard behaviour is covered by offline tests that need no
+network, no key and no database:
+
+```sh
+.venv/bin/python -m unittest discover -s backend/tests -t backend -v
+```
+
+They script the provider calls to prove automatic failover (rate-limit, server
+error, cooldown skip, manual mode, task ordering, non-retryable stop, error
+reporting) and check that the review-only diff guard rejects traversal, disallowed
+files, mismatched context, mismatched hunk counts and new or emptied files.
