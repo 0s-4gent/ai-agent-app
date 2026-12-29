@@ -1,6 +1,6 @@
 /* Offline shell only; API responses, private data, and cross-origin requests are never cached. */
-const CACHE = 'auraai-shell-v2';
-const SHELL = ['/', '/index.html', '/styles.css', '/app.js', '/manifest.webmanifest', '/icon.svg'];
+const CACHE = 'auraai-shell-v5';
+const SHELL = ['/', '/index.html', '/styles.css', '/app.js', '/manifest.webmanifest', '/icon.svg', '/icon-192.png', '/icon-512.png'];
 
 self.addEventListener('install', event => {
   event.waitUntil((async () => {

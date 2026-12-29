@@ -4,7 +4,10 @@ const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
 const state = {
   user: null, conversationId: null, conversations: [], streaming: false,
   settings: {}, profile: {}, voices: [], currentCall: null,
-  recognition: null, listening: false, speak: true, socket: null, confirmationId: null,
+  recognition: null, listening: false, voiceWanted: false, voiceSession: null,
+  speaking: false, speechGeneration: 0, speechResolver: null,
+  speak: true, socket: null, confirmationId: null, codePatchId: null, codePatchSeen: new Set(),
+  activity: [],
 };
 
 function el(tag, className = '', text = '') {
@@ -40,6 +43,7 @@ async function api(path, options = {}) {
 
 function showAuth() {
   state.user = null;
+  stopListening(); stopSpeaking();
   $('#app-shell').classList.add('hidden');
   $('#auth-screen').classList.remove('hidden');
   closeAllModals();
@@ -103,6 +107,7 @@ function renderConversationList() {
 
 async function selectConversation(id) {
   state.conversationId = id;
+  resetActivity();
   $('#sidebar').classList.remove('open');
   renderConversationList();
   $('#messages').replaceChildren();
@@ -117,6 +122,7 @@ async function selectConversation(id) {
 
 function newConversation() {
   state.conversationId = null;
+  resetActivity();
   $('#messages').replaceChildren();
   $('#welcome').classList.remove('hidden');
   renderConversationList();
@@ -143,9 +149,45 @@ function addMessage(role, content = '', typing = false) {
   return { row, bubble };
 }
 
+let scrollFrame = null;
 function scrollChat() {
   const area = $('#chat-area');
-  requestAnimationFrame(() => { area.scrollTop = area.scrollHeight; });
+  if (scrollFrame) cancelAnimationFrame(scrollFrame);
+  scrollFrame = requestAnimationFrame(() => {
+    scrollFrame = null;
+    area.scrollTop = area.scrollHeight;
+  });
+}
+
+function resetActivity() {
+  state.activity = [];
+  $('#activity-list').replaceChildren();
+  $('#activity-panel').classList.add('hidden');
+}
+
+function updateActivity(activity) {
+  if (!activity?.step) return;
+  const index = state.activity.findIndex(item => item.step === activity.step);
+  if (index === -1) state.activity.push(activity);
+  else state.activity[index] = activity;
+  $('#activity-panel').classList.remove('hidden');
+  renderActivity();
+}
+
+function renderActivity() {
+  const list = $('#activity-list');
+  list.replaceChildren();
+  state.activity.forEach(item => {
+    const status = ['running', 'error', 'awaiting_approval', 'completed'].includes(item.status) ? item.status : 'completed';
+    const row = el('li', `activity-item ${status}`);
+    row.append(el('span', 'activity-dot'));
+    const copy = el('div', 'activity-copy');
+    copy.append(el('strong', '', item.title || 'Agent step'));
+    const note = item.detail || ({ running: 'In progress', error: 'Needs attention', awaiting_approval: 'Approval needed' }[status] || '');
+    if (note) copy.append(el('small', '', note));
+    row.append(copy);
+    list.append(row);
+  });
 }
 
 async function ensureConversation(message) {
@@ -160,6 +202,8 @@ async function sendMessage(overrideText) {
   const input = $('#message-input');
   const text = (overrideText || input.value).trim();
   if (!text) return;
+  resetActivity();
+  let speechDone = null;
   state.streaming = true;
   $('#send-button').disabled = true;
   input.value = '';
@@ -183,24 +227,38 @@ async function sendMessage(overrideText) {
     const assistant = addMessage('assistant');
     let fullText = '';
     let buffer = '';
+    let renderFrame = null;
+    const renderAssistant = () => {
+      if (renderFrame) cancelAnimationFrame(renderFrame);
+      renderFrame = null;
+      assistant.bubble.textContent = fullText;
+      scrollChat();
+    };
+    const scheduleAssistantRender = () => {
+      if (renderFrame) return;
+      renderFrame = requestAnimationFrame(renderAssistant);
+    };
     const reader = response.body.getReader();
     const decoder = new TextDecoder();
     const processEvent = event => {
       if (event === '[DONE]') return;
       let data;
       try { data = JSON.parse(event); } catch (_) { return; }
-      if (data.type === 'route' && data.provider_name) {
+      if (data.type === 'activity' && data.activity) {
+        updateActivity(data.activity);
+      } else if (data.type === 'route' && data.provider_name) {
         $('#agent-status').textContent = `${data.provider_name} · ${data.route?.task || 'general'}`;
+      } else if (data.type === 'code_patch_requested' && data.patch) {
+        showCodePatch(data.patch);
       } else if (data.type === 'token') {
         fullText += data.content || '';
-        assistant.bubble.textContent = fullText;
-        scrollChat();
+        scheduleAssistantRender();
       } else if (data.type === 'done') {
         fullText = data.message || fullText;
-        assistant.bubble.textContent = fullText;
+        renderAssistant();
       } else if (data.type === 'error') {
         fullText = data.content || 'Something went wrong.';
-        assistant.bubble.textContent = fullText;
+        renderAssistant();
       }
     };
     while (true) {
@@ -216,8 +274,12 @@ async function sendMessage(overrideText) {
     if (buffer.trim()) {
       buffer.split('\n').filter(line => line.startsWith('data:')).forEach(line => processEvent(line.slice(5).trim()));
     }
-    if (!fullText) assistant.bubble.textContent = 'Aura returned an empty response. Please try another provider.';
-    speak(fullText);
+    if (!fullText) {
+      fullText = 'Aura returned an empty response. Please try another provider.';
+      renderAssistant();
+    }
+    if (renderFrame) renderAssistant();
+    speechDone = speak(fullText);
     await loadConversations();
   } catch (error) {
     toast(error.message);
@@ -227,6 +289,11 @@ async function sendMessage(overrideText) {
     state.streaming = false;
     $('#send-button').disabled = false;
     input.focus();
+    if (speechDone && typeof speechDone.finally === 'function') {
+      speechDone.finally(() => resumeVoiceAfterResponse());
+    } else {
+      resumeVoiceAfterResponse();
+    }
   }
 }
 
@@ -241,14 +308,17 @@ function openSettings(tab = 'general') {
 }
 
 function closeModal(name) {
-  const map = { settings: '#settings-modal', agent: '#agent-modal', provider: '#provider-modal', skill: '#skill-modal', call: '#call-modal', confirmation: '#confirmation-modal' };
+  const map = { settings: '#settings-modal', agent: '#agent-modal', provider: '#provider-modal', skill: '#skill-modal', call: '#call-modal', confirmation: '#confirmation-modal', 'code-patch': '#code-patch-modal' };
   if (map[name]) $(map[name]).classList.add('hidden');
   if (name === 'call') state.currentCall = null;
   if (name === 'confirmation') state.confirmationId = null;
+  if (name === 'code-patch') state.codePatchId = null;
 }
 
 function closeAllModals() {
   $$('.modal').forEach(modal => modal.classList.add('hidden'));
+  state.confirmationId = null;
+  state.codePatchId = null;
 }
 
 function switchTab(tab) {
@@ -391,13 +461,16 @@ async function loadProviders() {
       if (provider.key !== 'auto') providerSelect.append(new Option(provider.name, provider.key));
     });
     providerSelect.value = routing.provider && data.providers.some(p => p.key === routing.provider) ? routing.provider : 'auto';
-    $('#routing-status').textContent = routing.mode === 'manual' ? 'manual' : 'auto · fallback on';
+    const fallbackLabel = routing.fallback === false ? 'fallback off' : 'fallback on';
+    $('#routing-status').textContent = routing.mode === 'manual' ? `manual · ${fallbackLabel}` : `auto · ${fallbackLabel}`;
     const list = $('#provider-list'); list.replaceChildren();
     data.providers.filter(p => p.key !== 'auto').forEach(provider => {
       const row = el('article', 'provider-row');
       const top = el('div', 'provider-row-top');
       const dotClass = !provider.enabled || !provider.configured ? '' :
-        (provider.status === 'error' || provider.status === 'cooling_down' ? 'warn' : 'good');
+        provider.status === 'error' ? 'error' :
+        provider.status === 'cooling_down' ? 'warn' :
+        provider.status === 'ready' ? 'good' : '';
       top.append(el('span', `provider-status-dot ${dotClass}`));
       const copy = el('div', 'provider-row-copy');
       copy.append(el('strong', '', provider.name));
@@ -416,7 +489,10 @@ async function loadProviders() {
         test.disabled = true; test.textContent = 'Testing…';
         try { const result = await api(`/api/providers/${provider.key}/test`, { method: 'POST', body: {} }); toast(`${provider.name}: ${result.response}`); }
         catch (error) { toast(error.message); }
-        finally { test.disabled = false; test.textContent = 'Test'; }
+        finally {
+          test.disabled = false; test.textContent = 'Test';
+          await loadProviders();
+        }
       });
       const use = el('button', 'secondary', 'Use manually');
       use.addEventListener('click', async () => {
@@ -491,7 +567,10 @@ async function testProvider() {
     const result = await api(`/api/providers/${encodeURIComponent(key)}/test`, { method: 'POST', body: {} });
     toast(`${result.provider}: ${result.response}`);
   } catch (error) { toast(error.message); }
-  finally { button.disabled = false; button.textContent = 'Test provider'; }
+  finally {
+    button.disabled = false; button.textContent = 'Test provider';
+    await loadProviders();
+  }
 }
 
 // ---------- Agents ----------
@@ -609,6 +688,40 @@ async function declineConfirmation() {
   toast('Action declined. Nothing was sent.');
 }
 
+// ---------- Review-only source-code patches ----------
+function showCodePatch(patch) {
+  if (!patch || !patch.id || state.codePatchSeen.has(patch.id)) return;
+  state.codePatchSeen.add(patch.id);
+  state.codePatchId = patch.id;
+  $('#code-patch-path').textContent = patch.path || 'Source file';
+  $('#code-patch-summary').textContent = patch.summary || 'Aura proposes the following unified diff.';
+  $('#code-patch-diff').textContent = patch.diff || '';
+  $('#code-patch-modal').classList.remove('hidden');
+}
+
+async function approveCodePatch() {
+  if (!state.codePatchId) return;
+  const id = state.codePatchId;
+  const button = $('#approve-code-patch');
+  button.disabled = true;
+  try {
+    const result = await api(`/api/agent/code-patches/${encodeURIComponent(id)}/approve`, { method: 'POST', body: {} });
+    closeModal('code-patch');
+    toast(result.error || 'Approved and applied. Restart AuraAI for backend changes or refresh for frontend changes.');
+  } catch (error) { toast(error.message); }
+  finally { button.disabled = false; }
+}
+
+async function declineCodePatch() {
+  if (!state.codePatchId) return closeModal('code-patch');
+  const id = state.codePatchId;
+  try {
+    await api(`/api/agent/code-patches/${encodeURIComponent(id)}/decline`, { method: 'POST', body: {} });
+    closeModal('code-patch');
+    toast('Code change declined. The source file was not modified.');
+  } catch (error) { toast(error.message); }
+}
+
 // ---------- Voice and in-app calls ----------
 function connectSocket() {
   if (state.socket && state.socket.readyState < 2) return;
@@ -617,9 +730,16 @@ function connectSocket() {
   state.socket = socket;
   socket.onmessage = event => {
     let data; try { data = JSON.parse(event.data); } catch (_) { return; }
+    if (data.type === 'activity' && data.activity) updateActivity(data.activity);
     if (data.type === 'incoming_call') showCall(data.call);
     if (data.type === 'call_updated') showCall(data.call);
     if (data.type === 'plugin_confirmation') showPluginConfirmation(data.confirmation);
+    if (data.type === 'code_patch_requested') showCodePatch(data.patch);
+    if (data.type === 'code_patch_complete') {
+      if (data.patch?.id === state.codePatchId) closeModal('code-patch');
+      const result = data.result || {};
+      toast(result.error || (result.status === 'declined' ? 'Code change declined. Nothing was modified.' : 'Approved code change applied. Restart AuraAI for backend changes or refresh for frontend changes.'));
+    }
     if (data.type === 'plugin_write_complete') {
       closeModal('confirmation');
       const result = data.result || {};
@@ -636,6 +756,7 @@ function showCall(call) {
   if (!call) return;
   if (call.status === 'ended' || call.status === 'declined') {
     stopListening();
+    stopSpeaking();
     closeModal('call');
     toast(`Call ${call.status}.`);
     return;
@@ -669,7 +790,7 @@ async function declineCall() {
   if (!state.currentCall) return closeModal('call');
   try { await api(`/api/agent/calls/${state.currentCall.id}/decline`, { method: 'POST', body: {} }); }
   catch (error) { toast(error.message); }
-  stopListening(); closeModal('call');
+  stopListening(); stopSpeaking(); closeModal('call');
 }
 
 async function endCall() {
@@ -677,63 +798,299 @@ async function endCall() {
     try { await api(`/api/agent/calls/${state.currentCall.id}/end`, { method: 'POST', body: {} }); }
     catch (error) { toast(error.message); }
   }
-  stopListening(); closeModal('call');
+  stopListening(); stopSpeaking(); closeModal('call');
+}
+
+function joinVoiceText(...parts) {
+  return parts.map(part => String(part || '').trim()).filter(Boolean).join(' ');
+}
+
+function updateVoiceControls() {
+  const active = state.listening || state.voiceWanted;
+  const label = $('#voice-toggle .button-label');
+  if (label) label.textContent = active ? 'Stop mic' : 'Voice';
+  $('#voice-toggle').title = active ? 'Stop microphone' : 'Start voice conversation';
+  $('#voice-toggle').setAttribute('aria-pressed', String(active));
+  const stop = $('#stop-speaking');
+  if (stop) stop.classList.toggle('hidden', !state.speaking);
+}
+
+function clearVoiceTimer(session, key) {
+  if (session && session[key]) {
+    clearTimeout(session[key]);
+    session[key] = null;
+  }
+}
+
+function scheduleVoiceSend(session, delay = 1400) {
+  if (!state.voiceWanted || session.paused || session.sending || state.streaming || state.speaking) return;
+  if (!session.finalText.trim() || session.interimText.trim()) return;
+  clearVoiceTimer(session, 'sendTimer');
+  session.sendTimer = setTimeout(() => {
+    session.sendTimer = null;
+    if (state.voiceSession !== session || !state.voiceWanted || session.paused || session.sending || state.streaming || state.speaking) return;
+    if (session.interimText.trim()) return;
+    sendVoiceTranscript(session);
+  }, delay);
+}
+
+function sendVoiceTranscript(session) {
+  if (state.voiceSession !== session || session.sending || state.streaming) return;
+  const text = session.finalText.trim();
+  if (!text) return;
+  session.sending = true;
+  clearVoiceTimer(session, 'sendTimer');
+  clearVoiceTimer(session, 'restartTimer');
+  session.finalText = '';
+  session.interimText = '';
+  $('#message-input').value = '';
+  session.paused = true;
+  const recognition = session.recognition;
+  if (recognition) {
+    try { recognition.abort(); } catch (_) { try { recognition.stop(); } catch (_) {} }
+  }
+  if (state.voiceSession === session) state.voiceSession = null;
+  if (state.recognition === recognition) state.recognition = null;
+  state.listening = false;
+  $('#voice-listening').classList.add('hidden');
+  updateVoiceControls();
+  sendMessage(text);
+}
+
+function scheduleVoiceRestart(session) {
+  if (session.restartTimer || session.paused || session.sending || !state.voiceWanted || state.streaming || state.speaking) return;
+  session.restartTimer = setTimeout(() => {
+    session.restartTimer = null;
+    if (!state.voiceWanted || state.streaming || state.speaking || session.paused || session.sending) return;
+    if (state.voiceSession && state.voiceSession !== session) return;
+    state.voiceSession = null;
+    state.recognition = null;
+    startListening();
+  }, 350);
+}
+
+function resumeVoiceAfterResponse() {
+  if (!state.voiceWanted || state.streaming || state.speaking || state.listening) return;
+  if (state.currentCall && state.currentCall.status !== 'active') return;
+  const pending = state.voiceSession;
+  if (pending && pending.finalText.trim() && !pending.interimText.trim()) {
+    sendVoiceTranscript(pending);
+    return;
+  }
+  if (pending && !pending.paused && !pending.sending) return;
+  state.voiceSession = null;
+  state.recognition = null;
+  startListening();
 }
 
 function startListening() {
+  state.voiceWanted = true;
+  updateVoiceControls();
+  if (state.speaking || state.streaming || state.listening || state.voiceSession) return;
   const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-  if (!Recognition) { toast('This browser does not support voice input. You can still type your message.'); return; }
-  if (state.listening) return;
+  if (!Recognition) {
+    state.voiceWanted = false;
+    updateVoiceControls();
+    toast('This browser does not support voice input. You can still type your message.');
+    return;
+  }
+  const session = { recognition: null, finalText: '', interimText: '', sendTimer: null, restartTimer: null, paused: false, sending: false };
+  state.voiceSession = session;
   const recognition = new Recognition();
+  session.recognition = recognition;
   state.recognition = recognition;
   recognition.lang = 'en-IN';
   recognition.interimResults = true;
-  recognition.continuous = false;
+  recognition.continuous = true;
   recognition.onstart = () => {
+    if (state.voiceSession !== session || session.paused) return;
     state.listening = true;
     $('#voice-listening').classList.remove('hidden');
     $('#agent-status').textContent = 'listening…';
+    updateVoiceControls();
+  };
+  recognition.onspeechstart = () => {
+    if (state.voiceSession === session) clearVoiceTimer(session, 'sendTimer');
+  };
+  recognition.onspeechend = () => {
+    if (state.voiceSession === session) scheduleVoiceSend(session, 900);
   };
   recognition.onresult = event => {
-    let interim = '', final = '';
+    if (state.voiceSession !== session || session.paused || !state.voiceWanted) return;
+    clearVoiceTimer(session, 'sendTimer');
+    let finalChunk = '', interimChunk = '';
     for (let i = event.resultIndex; i < event.results.length; i++) {
-      if (event.results[i].isFinal) final += event.results[i][0].transcript;
-      else interim += event.results[i][0].transcript;
+      const result = event.results[i];
+      const transcript = result && result[0] ? result[0].transcript || '' : '';
+      if (result.isFinal) finalChunk += transcript;
+      else interimChunk += transcript;
     }
-    if (interim) $('#message-input').value = interim;
-    if (final.trim()) {
-      $('#message-input').value = final.trim();
-      sendMessage(final.trim());
-    }
+    if (finalChunk.trim()) session.finalText = joinVoiceText(session.finalText, finalChunk);
+    session.interimText = interimChunk;
+    const display = joinVoiceText(session.finalText, interimChunk);
+    if (display) $('#message-input').value = display;
+    if (interimChunk.trim()) return;
+    if (session.finalText.trim()) scheduleVoiceSend(session, 1400);
   };
   recognition.onerror = event => {
-    if (event.error !== 'aborted' && event.error !== 'no-speech') toast(`Voice input: ${event.error}`);
+    if (state.voiceSession !== session) return;
+    const fatal = ['not-allowed', 'service-not-allowed', 'audio-capture'].includes(event.error);
+    if (fatal) {
+      state.voiceWanted = false;
+      session.paused = true;
+      state.voiceSession = null;
+      state.recognition = null;
+      state.listening = false;
+      $('#voice-listening').classList.add('hidden');
+      updateVoiceControls();
+      toast(`Microphone: ${event.error}. Check browser permission and try again.`);
+    } else if (!['aborted', 'no-speech'].includes(event.error)) {
+      toast(`Voice input: ${event.error}`);
+    }
   };
   recognition.onend = () => {
+    if (state.voiceSession !== session) return;
+    clearVoiceTimer(session, 'restartTimer');
     state.listening = false;
+    state.recognition = null;
     $('#voice-listening').classList.add('hidden');
-    $('#agent-status').textContent = 'ready to help';
+    if (session.paused || session.sending || !state.voiceWanted) {
+      if (state.voiceSession === session) state.voiceSession = null;
+      updateVoiceControls();
+      return;
+    }
+    if (session.finalText.trim() && !session.interimText.trim()) {
+      if (!state.streaming && !state.speaking) sendVoiceTranscript(session);
+      return;
+    }
+    if (state.voiceSession === session) state.voiceSession = null;
+    updateVoiceControls();
+    if (state.voiceWanted && !state.streaming && !state.speaking) scheduleVoiceRestart(session);
   };
-  try { recognition.start(); } catch (_) { toast('Voice input is already starting.'); }
+  try { recognition.start(); } catch (_) {
+    state.voiceSession = null;
+    state.recognition = null;
+    state.listening = false;
+    state.voiceWanted = false;
+    updateVoiceControls();
+    toast('Voice input could not start. Check microphone permission and browser support.');
+  }
 }
 
 function stopListening() {
-  if (state.recognition) { try { state.recognition.stop(); } catch (_) {} }
+  state.voiceWanted = false;
+  const session = state.voiceSession;
+  if (session) {
+    session.paused = true;
+    clearVoiceTimer(session, 'sendTimer');
+    clearVoiceTimer(session, 'restartTimer');
+  }
+  const recognition = state.recognition || session?.recognition;
+  if (recognition) {
+    try { recognition.abort(); } catch (_) { try { recognition.stop(); } catch (_) {} }
+  }
+  state.voiceSession = null;
+  state.recognition = null;
   state.listening = false;
   $('#voice-listening').classList.add('hidden');
+  updateVoiceControls();
+}
+
+function speechFriendlyText(text) {
+  let value = String(text || '');
+  value = value.replace(/```[\s\S]*?```/g, ' ');
+  value = value.replace(/`[^`\n]*`/g, ' ');
+  value = value.replace(/!\[[^\]]*\]\([^)]*\)/g, ' ');
+  value = value.replace(/\[([^\]]+)\]\([^)]+\)/g, '$1');
+  value = value.replace(/https?:\/\/\S+/gi, ' ');
+  value = value.replace(/<[^>]*>/g, ' ');
+  value = value.replace(/₹/g, ' rupees ');
+  value = value.replace(/[#*_~|>]/g, ' ');
+  value = value.replace(/[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}\u{200D}]/gu, ' ');
+  value = value.replace(/[\u{2190}-\u{21FF}\u{2300}-\u{23FF}\u{2500}-\u{27BF}\u{2B00}-\u{2BFF}]/gu, ' ');
+  value = value.replace(/[•·]/g, ' ');
+  value = value.replace(/[—–]/g, ', ');
+  return value.replace(/\s+/g, ' ').trim();
+}
+
+function speechChunks(text) {
+  const clean = speechFriendlyText(text).slice(0, 1600);
+  if (!clean) return ['I have shared the response in the chat.'];
+  const sentences = clean.match(/[^.!?]+[.!?]+|[^.!?]+$/g) || [clean];
+  const chunks = [];
+  sentences.forEach(sentence => {
+    let remaining = sentence.trim();
+    while (remaining.length > 220) {
+      let cut = remaining.lastIndexOf(' ', 220);
+      if (cut < 80) cut = 220;
+      chunks.push(remaining.slice(0, cut).trim());
+      remaining = remaining.slice(cut).trim();
+    }
+    if (remaining) chunks.push(remaining);
+  });
+  return chunks.slice(0, 8);
 }
 
 function speak(text) {
-  if (!state.speak || !text || !('speechSynthesis' in window)) return;
-  speechSynthesis.cancel();
-  const utterance = new SpeechSynthesisUtterance(text.slice(0, 1200));
-  utterance.lang = 'en-IN';
-  const selected = state.voices.find(voice => voice.name === $('#voice-select').value);
-  const indian = selected || state.voices.find(voice => voice.lang.toLowerCase().startsWith('en-in')) ||
-    state.voices.find(voice => voice.lang.toLowerCase().startsWith('en-gb')) || state.voices.find(voice => voice.lang.toLowerCase().startsWith('en'));
-  if (indian) utterance.voice = indian;
-  utterance.rate = Math.max(0.5, Math.min(2, Number(state.profile.voice_rate) || 1));
-  speechSynthesis.speak(utterance);
+  const previous = state.speechResolver;
+  state.speechGeneration += 1;
+  const generation = state.speechGeneration;
+  if (previous) previous();
+  if ('speechSynthesis' in window) speechSynthesis.cancel();
+  if (!state.speak || !text || !('speechSynthesis' in window)) {
+    state.speaking = false;
+    updateVoiceControls();
+    return Promise.resolve();
+  }
+  const chunks = speechChunks(text);
+  state.speaking = true;
+  updateVoiceControls();
+  return new Promise(resolve => {
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      if (state.speechResolver === finish) state.speechResolver = null;
+      if (generation === state.speechGeneration) {
+        state.speaking = false;
+        updateVoiceControls();
+      }
+      resolve();
+    };
+    state.speechResolver = finish;
+    let index = 0;
+    const next = () => {
+      if (generation !== state.speechGeneration) { finish(); return; }
+      if (index >= chunks.length) { finish(); return; }
+      const utterance = new SpeechSynthesisUtterance(chunks[index++]);
+      utterance.lang = 'en-IN';
+      const selected = state.voices.find(voice => voice.name === $('#voice-select').value);
+      const indian = selected || state.voices.find(voice => voice.lang.toLowerCase().startsWith('en-in')) ||
+        state.voices.find(voice => voice.lang.toLowerCase().startsWith('en-gb')) || state.voices.find(voice => voice.lang.toLowerCase().startsWith('en'));
+      if (indian) utterance.voice = indian;
+      const rate = Number(state.profile.voice_rate) || Number(state.settings.voice?.voice_rate) || 0.98;
+      utterance.rate = Math.max(0.5, Math.min(2, rate));
+      utterance.pitch = 1.02;
+      utterance.onend = next;
+      utterance.onerror = event => {
+        if (!['canceled', 'interrupted'].includes(event.error)) toast(`Voice output: ${event.error}`);
+        next();
+      };
+      try { speechSynthesis.speak(utterance); } catch (_) { finish(); }
+    };
+    next();
+  });
+}
+
+function stopSpeaking() {
+  state.speechGeneration += 1;
+  if ('speechSynthesis' in window) speechSynthesis.cancel();
+  const finish = state.speechResolver;
+  state.speechResolver = null;
+  state.speaking = false;
+  if (finish) finish();
+  updateVoiceControls();
+  resumeVoiceAfterResponse();
 }
 
 // ---------- Events ----------
@@ -753,11 +1110,16 @@ function bindEvents() {
     if (!confirm('Log out of AuraAI on this device?')) return;
     try { await api('/api/auth/logout', { method: 'POST', body: {} }); }
     catch (_) { /* clear the local view even if the network is unavailable */ }
-    state.socket?.close(); state.socket = null; showAuth();
+    state.socket?.close(); state.socket = null;
+    stopListening(); stopSpeaking(); showAuth();
   });
   $('#open-sidebar').addEventListener('click', () => $('#sidebar').classList.add('open'));
   $('#close-sidebar').addEventListener('click', () => $('#sidebar').classList.remove('open'));
-  $$('[data-close]').forEach(button => button.addEventListener('click', () => closeModal(button.dataset.close)));
+  $('#activity-hide').addEventListener('click', () => $('#activity-panel').classList.add('hidden'));
+  $$('[data-close]').forEach(button => button.addEventListener('click', () => {
+    if (button.dataset.close === 'code-patch' && state.codePatchId) declineCodePatch();
+    else closeModal(button.dataset.close);
+  }));
   $$('.tab').forEach(button => button.addEventListener('click', () => {
     switchTab(button.dataset.tab);
     if (button.dataset.tab === 'plugins') loadPlugins();
@@ -789,21 +1151,36 @@ function bindEvents() {
   });
   $('#add-skill').addEventListener('click', () => openSkillModal());
   $('#skill-form').addEventListener('submit', saveSkill);
+  $('#request-code-change').addEventListener('click', () => {
+    if (state.streaming) { toast('Wait for Aura’s current response to finish first.'); return; }
+    const request = $('#code-change-request').value.trim();
+    if (!request) { toast('Describe the code change you want first.'); $('#code-change-request').focus(); return; }
+    closeModal('settings');
+    sendMessage(`Please propose a source-code change for this request: ${request}. Use the propose_code_change tool with an exact allowlisted path and a unified diff. Do not apply it; I will review and approve it.`);
+    $('#code-change-request').value = '';
+  });
   $('#save-persona').addEventListener('click', async () => {
     try {
       await api('/api/agent/self-modify', { method: 'POST', body: { kind: 'persona', value: $('#persona-input').value } });
       toast('Persona saved. Aura will use it in the next conversation.');
     } catch (error) { toast(error.message); }
   });
-  $('#voice-toggle').addEventListener('click', () => state.listening ? stopListening() : startListening());
-  $('#composer-voice').addEventListener('click', () => state.listening ? stopListening() : startListening());
+  $('#voice-toggle').addEventListener('click', () => state.listening || state.voiceWanted ? stopListening() : startListening());
+  $('#composer-voice').addEventListener('click', () => state.listening || state.voiceWanted ? stopListening() : startListening());
+  $('#stop-speaking').addEventListener('click', stopSpeaking);
   $('#call-me').addEventListener('click', callMe);
   $('#approve-confirmation').addEventListener('click', approveConfirmation);
   $('#decline-confirmation').addEventListener('click', declineConfirmation);
+  $('#approve-code-patch').addEventListener('click', approveCodePatch);
+  $('#decline-code-patch').addEventListener('click', declineCodePatch);
   $('#accept-call').addEventListener('click', acceptCall);
   $('#decline-call').addEventListener('click', declineCall);
   $('#end-call').addEventListener('click', endCall);
-  document.addEventListener('keydown', event => { if (event.key === 'Escape') closeAllModals(); });
+  document.addEventListener('keydown', event => {
+    if (event.key !== 'Escape') return;
+    if (state.codePatchId && !$('#code-patch-modal').classList.contains('hidden')) declineCodePatch();
+    else closeAllModals();
+  });
   if ('speechSynthesis' in window) {
     populateVoices(); speechSynthesis.onvoiceschanged = populateVoices;
   }
