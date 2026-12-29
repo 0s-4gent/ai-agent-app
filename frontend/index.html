@@ -8,6 +8,7 @@
   <title>AuraAI</title>
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/icon-192.png">
   <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
@@ -45,11 +46,17 @@
         <button class="icon-button menu-button" id="open-sidebar" aria-label="Open menu">☰</button>
         <div class="agent-presence"><span class="presence-dot"></span><div><strong>Aura</strong><small id="agent-status">ready to help</small></div></div>
         <div class="topbar-actions">
-          <button class="soft-button" id="voice-toggle" title="Start voice conversation"><span class="voice-icon">◉</span><span class="button-label">Voice</span></button>
+          <button class="soft-button hidden" id="stop-speaking" title="Stop AI voice" aria-label="Stop AI voice"><span>■</span><span class="button-label">Stop voice</span></button>
+          <button class="soft-button" id="voice-toggle" title="Start voice conversation" aria-pressed="false"><span class="voice-icon">◉</span><span class="button-label">Voice</span></button>
           <button class="soft-button" id="call-me" title="Have Aura call you in the app"><span>☎</span><span class="button-label">Call me</span></button>
           <button class="icon-button" id="top-settings" aria-label="Settings">⚙</button>
         </div>
       </header>
+
+      <section id="activity-panel" class="activity-panel hidden" aria-label="Agent activity">
+        <div class="activity-heading"><strong>Agent activity</strong><button id="activity-hide" class="icon-button" aria-label="Hide agent activity">×</button></div>
+        <ol id="activity-list" class="activity-list"></ol>
+      </section>
 
       <section id="chat-area" class="chat-area" aria-live="polite">
         <div id="welcome" class="welcome">
@@ -144,7 +151,12 @@
           <div class="divider"></div>
           <div class="section-heading"><h3>Saved skills</h3><button id="add-skill" class="secondary small">＋ New skill</button></div>
           <div id="skill-list" class="skill-list"></div>
-          <div class="info-note">Self-modification changes Aura’s persona, preferences, and skills—not your operating system or app source code.</div>
+          <div class="divider"></div>
+          <div class="section-heading"><div><h3>Request an app code change</h3><p class="muted">Describe the change. Aura will propose a diff for your review.</p></div></div>
+          <label class="field-label" for="code-change-request">What should Aura change?</label>
+          <textarea id="code-change-request" class="input textarea" rows="3" placeholder="For example: make the chat welcome message shorter"></textarea>
+          <button id="request-code-change" class="secondary small">Ask Aura for a reviewed diff</button>
+          <div class="info-note">Self-modification can change your persona, preferences, and skills. App source changes are separate: Aura must propose a diff, and you must approve it. Nothing is applied automatically.</div>
         </section>
       </div>
     </div>
@@ -206,6 +218,18 @@
       <p class="muted">Aura wants to make a change in a connected app. Nothing is sent until you approve it.</p>
       <div class="confirmation-details"><strong id="confirmation-plugin">Connected app</strong><p id="confirmation-summary"></p></div>
       <div class="form-actions"><button id="decline-confirmation" class="secondary">Decline</button><button id="approve-confirmation" class="primary">Approve action</button></div>
+    </div>
+  </div>
+
+  <div id="code-patch-modal" class="modal hidden" role="dialog" aria-modal="true" aria-label="Review proposed code change">
+    <div class="modal-backdrop" data-close="code-patch"></div>
+    <div class="small-card code-patch-card">
+      <div class="modal-header"><div><p class="eyebrow">REVIEW ONLY</p><h2>Proposed code change</h2></div><button class="icon-button" data-close="code-patch" aria-label="Close code review">×</button></div>
+      <p class="muted">Aura has not changed any file. Review the exact diff before approving it.</p>
+      <div class="confirmation-details"><strong id="code-patch-path"></strong><p id="code-patch-summary"></p></div>
+      <pre id="code-patch-diff" class="code-diff" tabindex="0"></pre>
+      <p class="privacy-note">Only existing allowlisted source files can be changed. Backend edits need an app restart; frontend edits need a refresh.</p>
+      <div class="form-actions"><button id="decline-code-patch" class="secondary">Decline — keep current code</button><button id="approve-code-patch" class="primary">Approve and apply</button></div>
     </div>
   </div>
 

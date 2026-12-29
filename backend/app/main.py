@@ -1,11 +1,12 @@
 """AuraAI FastAPI application: auth, chat, plugins, agents, voice calls, and PWA."""
 import asyncio
 import json
+import re
 import time
 
 import httpx
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
-from fastapi.responses import RedirectResponse, Response, StreamingResponse
+from fastapi.responses import JSONResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -80,6 +81,12 @@ class CallRequest(BaseModel):
     reason: str = ""
 
 
+class CodePatchRequest(BaseModel):
+    path: str
+    diff: str
+    summary: str = ""
+
+
 class TTSRequest(BaseModel):
     text: str
     voice: str = ""
@@ -131,9 +138,63 @@ def conversation_history(user_id: str, conversation_id: str) -> list[dict]:
 
 @app.get("/api/health")
 def health():
+    """Cheap liveness/readiness probe used by every host and by failover checks.
+
+    It deliberately does no network or database work, so a free instance that is
+    cold-starting answers as soon as the process is up.
+    """
     return {"ok": True, "app": config.APP_NAME, "version": config.APP_VERSION,
             "database": str(config.DB_PATH), "real_provider_routing": config.FREE_ROUTING_ENABLED,
-            "offline_demo": config.OFFLINE_DEMO}
+            "offline_demo": config.OFFLINE_DEMO, "platform": config.PLATFORM,
+            "deploy_role": config.DEPLOY_ROLE or "unlabelled",
+            "public_base_url": config.PUBLIC_BASE_URL,
+            "android_assetlinks": bool(
+                config.ANDROID_ASSETLINKS_JSON
+                or (config.ANDROID_PACKAGE_NAME and config.ANDROID_SHA256_CERT_FINGERPRINT))}
+
+
+def _android_fingerprints(raw: str) -> list[str]:
+    """Normalise SHA-256 signing fingerprints to the colon-separated upper-case form."""
+    fingerprints = []
+    for item in re.split(r"[\s,]+", raw):
+        cleaned = item.strip().upper()
+        if not cleaned:
+            continue
+        hex_digits = re.sub(r"[^0-9A-F]", "", cleaned)
+        if len(hex_digits) != 64:
+            raise HTTPException(
+                status_code=500,
+                detail="ANDROID_SHA256_CERT_FINGERPRINT must contain 64 hex characters per fingerprint.")
+        fingerprints.append(":".join(hex_digits[i:i + 2] for i in range(0, 64, 2)))
+    return fingerprints
+
+
+@app.get("/.well-known/assetlinks.json")
+def android_asset_links():
+    """Digital Asset Links for the Android Trusted Web Activity wrapper.
+
+    A TWA only opens without a browser address bar when the app's package name and
+    signing-certificate fingerprint are published here. Nothing private is
+    exposed: the fingerprint is already public in the APK signature.
+    """
+    headers = {"Cache-Control": "public, max-age=3600"}
+    if config.ANDROID_ASSETLINKS_JSON:
+        try:
+            payload = json.loads(config.ANDROID_ASSETLINKS_JSON)
+        except ValueError as exc:
+            raise HTTPException(status_code=500,
+                                detail="ANDROID_ASSETLINKS_JSON is not valid JSON.") from exc
+        return JSONResponse(payload, headers=headers)
+    if not config.ANDROID_PACKAGE_NAME or not config.ANDROID_SHA256_CERT_FINGERPRINT:
+        raise HTTPException(status_code=404, detail="Android app links are not configured.")
+    return JSONResponse([{
+        "relation": ["delegate_permission/common.handle_all_urls"],
+        "target": {
+            "namespace": "android_app",
+            "package_name": config.ANDROID_PACKAGE_NAME,
+            "sha256_cert_fingerprints": _android_fingerprints(config.ANDROID_SHA256_CERT_FINGERPRINT),
+        },
+    }], headers=headers)
 
 
 @app.get("/api/config")
@@ -281,7 +342,7 @@ async def chat(body: ChatRequest, request: Request):
     add_message(user["id"], conversation_id, "assistant", reply)
     return {"conversation_id": conversation_id, "message": reply, "reply": reply,
             "provider": result.get("provider"), "provider_name": result.get("provider_name"),
-            "route": result.get("route")}
+            "route": result.get("route"), "code_patches": result.get("code_patches", [])}
 
 
 @app.post("/api/chat/stream")
@@ -509,6 +570,24 @@ def save_skill(body: SkillRequest, request: Request):
 async def self_modify(body: SelfModifyRequest, request: Request):
     user = get_current_user_or_401(request)
     return await core.tool_self_modify(user["id"], body.model_dump())
+
+
+@app.post("/api/agent/code-patch")
+async def propose_code_patch(body: CodePatchRequest, request: Request):
+    user = get_current_user_or_401(request)
+    return await core.request_code_patch(user["id"], body.model_dump())
+
+
+@app.post("/api/agent/code-patches/{patch_id}/approve")
+async def approve_code_patch(patch_id: str, request: Request):
+    user = get_current_user_or_401(request)
+    return await core.approve_code_patch(user["id"], patch_id)
+
+
+@app.post("/api/agent/code-patches/{patch_id}/decline")
+async def decline_code_patch(patch_id: str, request: Request):
+    user = get_current_user_or_401(request)
+    return await core.decline_code_patch(user["id"], patch_id)
 
 
 @app.get("/api/agent/tools")

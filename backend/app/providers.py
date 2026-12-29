@@ -109,6 +109,18 @@ def default_providers() -> list[Provider]:
             task_weights={"code": 0.7, "reasoning": 0.65, "general": 0.75},
         ),
         _provider(
+            "groq", "Groq · free tier", "https://api.groq.com/openai/v1", "openai/gpt-oss-20b",
+            api_key="", anonymous=False, allow_no_key=False, supports_tools=True,
+            privacy="Free tier requires an API key. Check Groq's current limits and data policy.",
+            task_weights={"code": 1.0, "reasoning": 0.9, "general": 0.95},
+        ),
+        _provider(
+            "openrouter", "OpenRouter · free models", "https://openrouter.ai/api/v1", "openrouter/free",
+            api_key="", anonymous=False, allow_no_key=False, supports_tools=True,
+            privacy="Free models require an API key. Provider data-use settings and limits apply.",
+            task_weights={"code": 0.9, "reasoning": 0.85, "general": 0.9},
+        ),
+        _provider(
             "llm7", "LLM7 · anonymous", "https://api.llm7.io/v1", "default",
             api_key="", anonymous=True, supports_tools=True,
             privacy="Anonymous gateway; model availability and shared rate limits vary.",
@@ -141,9 +153,24 @@ class ProviderError(Exception):
 
 
 class ProviderUnavailable(Exception):
+    """Raised after every real route has been tried and failed.
+
+    The message keeps a short, human-readable trace of the failover: which
+    routes were attempted and why each one was skipped or rejected. That is how
+    the UI can explain an outage instead of a generic error, without inventing a
+    successful model response.
+    """
+
     def __init__(self, errors: list[dict]):
         self.errors = errors
-        super().__init__("No configured model provider is currently available.")
+        summary = []
+        for error in errors[:4]:
+            key = str(error.get("provider", "route"))
+            detail = str(error.get("error") or error.get("status") or "failed").strip()
+            summary.append(f"{key}: {detail[:90]}")
+        suffix = "; ".join(summary)
+        base = "No configured model provider is currently available."
+        super().__init__(f"{base} Tried {len(errors)} route(s): {suffix}" if suffix else base)
 
 
 def _apply_env(providers: list[Provider]) -> list[Provider]:
@@ -155,13 +182,18 @@ def _apply_env(providers: list[Provider]) -> list[Provider]:
         "POLLINATIONS_API_KEY": ("pollinations", "api_key"),
         "LLM7_API_KEY": ("llm7", "api_key"),
         "OVH_API_KEY": ("ovh", "api_key"),
+        "GROQ_API_KEY": ("groq", "api_key"),
+        "GROQ_MODEL": ("groq", "model"),
+        "OPENROUTER_API_KEY": ("openrouter", "api_key"),
+        "OPENROUTER_MODEL": ("openrouter", "model"),
         "OLLAMA_BASE_URL": ("ollama", "base_url"),
         "OLLAMA_MODEL": ("ollama", "model"),
     }
     for env_name, (key, field_name) in mapping.items():
         value = os.environ.get(env_name)
-        if value is not None:
-            setattr(next(p for p in providers if p.key == key), field_name, value)
+        provider = next((p for p in providers if p.key == key), None)
+        if value is not None and provider is not None:
+            setattr(provider, field_name, value)
     # A JSON environment variable is useful for a VPS with many custom routes.
     raw = os.environ.get("AURA_PROVIDERS_JSON")
     if raw:
@@ -198,7 +230,7 @@ class ProviderRouter:
         self._merge_saved(settings or {})
         if not config.FREE_ROUTING_ENABLED:
             for provider in self.providers:
-                if provider.key in {"free_ai", "kilo", "pollinations", "llm7", "ovh"}:
+                if provider.key in {"free_ai", "kilo", "pollinations", "groq", "openrouter", "llm7", "ovh"}:
                     provider.enabled = False
         routing = self.settings.get("routing", {})
         # New settings use provider/fallback; accept the older aliases too.
@@ -275,7 +307,8 @@ class ProviderRouter:
                 "disabled" if not provider.enabled else
                 "needs_configuration" if not provider.configured else
                 "cooling_down" if self.cooldowns.get(provider.key, 0) > now else
-                "error" if last_error else "ready" if provider.key in _LAST_SUCCESS else "configured"
+                "error" if last_error else
+                "ready" if provider.key in _LAST_SUCCESS else "configured"
             )
             item["cooldown_seconds"] = max(0, int(self.cooldowns.get(provider.key, 0) - now))
             item["last_error"] = last_error["error"] if last_error else ""
@@ -298,20 +331,31 @@ class ProviderRouter:
         preferred = None
         if requested != "auto":
             preferred = next((p for p in available if p.key == requested), None)
-            if preferred:
-                available.remove(preferred)
-                available.insert(0, preferred)
+            if preferred is not None:
+                # Identity-based move: Provider values are compared by dataclass
+                # equality, so two same-shaped routes must not be confused.
+                available = [preferred] + [p for p in available if p is not preferred]
             elif self.routing.get("mode") == "manual" or not self.routing.get("auto_fallback", True):
                 return []
         if not self.routing.get("auto_fallback", True):
             return available[:1]
         # Task weights provide a deterministic best-effort order without making
-        # network health checks on every keystroke.
-        available.sort(key=lambda p: (-p.task_weights.get(task, 0.5), self.providers.index(p)))
-        if preferred in available:
-            available.remove(preferred)
-            available.insert(0, preferred)
+        # network health checks on every keystroke. Declaration order breaks ties
+        # so the ordering never depends on provider identity or value equality.
+        order = {id(p): index for index, p in enumerate(self.providers)}
+        available.sort(key=lambda p: (-p.task_weights.get(task, 0.5), order.get(id(p), len(order))))
         return available
+
+    def cooldown_report(self) -> list[dict]:
+        """Explain every route that is temporarily skipped, with a retry time."""
+        now = time.time()
+        report = []
+        for provider in self.providers:
+            remaining = int(self.cooldowns.get(provider.key, 0) - now)
+            if remaining > 0:
+                report.append({"provider": provider.key,
+                               "error": f"Rate-limit or error cooldown; retry in {remaining}s."})
+        return report
 
     async def request(self, provider: Provider, messages: list[dict], tools=None,
                       temperature: float = 0.7) -> dict:
@@ -333,7 +377,8 @@ class ProviderRouter:
                    task: str | None = None, requested: str | None = None) -> dict:
         candidates = self.candidates(messages, task, requested)
         if not candidates:
-            raise ProviderUnavailable([{"provider": "router", "error": "No enabled, configured provider is available."}])
+            raise ProviderUnavailable(self.cooldown_report() or [
+                {"provider": "router", "error": "No enabled, configured provider is available."}])
         errors: list[dict] = []
         attempted: list[str] = []
         for provider in candidates:

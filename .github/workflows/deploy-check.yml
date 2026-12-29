@@ -1,0 +1,65 @@
+# Probe every AuraAI host on demand and print what each one reports.
+#
+# Manual dispatch only, no secrets: it calls the public GET /api/health of the
+# addresses you type. Useful before you share a link, and to see whether a backup
+# is asleep, which host answered, and whether a deployment actually finished.
+name: deploy-check
+run-name: probe AuraAI hosts
+
+on:
+  workflow_dispatch:
+    inputs:
+      urls:
+        description: 'Comma- or newline-separated base URLs'
+        required: true
+        default: 'https://0s-4gent.prod.page'
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Probe /api/health on each host
+        env:
+          URLS: ${{ inputs.urls }}
+        run: |
+          set -uo pipefail
+          summary="$GITHUB_STEP_SUMMARY"
+          {
+            echo '## AuraAI health probe'
+            echo
+            echo '| Host | Result | Platform | Role | Notes |'
+            echo '| --- | --- | --- | --- | --- |'
+          } >> "$summary"
+
+          reachable=0
+          while IFS= read -r raw; do
+            url="$(echo "$raw" | tr -d '[:space:]' | sed 's:/*$::')"
+            [ -n "$url" ] || continue
+            body="$(curl -sS --max-time 120 --retry 2 --retry-delay 5 \
+                      -w '\n%{http_code}' "$url/api/health" 2>&1 || true)"
+            code="$(printf '%s' "$body" | tail -n1)"
+            json="$(printf '%s' "$body" | sed '$d')"
+            if [ "$code" = "200" ]; then
+              reachable=$((reachable + 1))
+              platform="$(printf '%s' "$json" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("platform","?"))' 2>/dev/null || echo '?')"
+              role="$(printf '%s' "$json" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("deploy_role","?"))' 2>/dev/null || echo '?')"
+              version="$(printf '%s' "$json" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("version","?"))' 2>/dev/null || echo '?')"
+              echo "| \`$url\` | awake | $platform | $role | version $version |" >> "$summary"
+              echo "OK   $url -> $platform / $role"
+            else
+              echo "| \`$url\` | no answer | - | - | HTTP $code, a sleeping free app answers this way |" >> "$summary"
+              echo "FAIL $url -> HTTP $code (asleep, cold-starting, or broken)"
+            fi
+          done <<< "$(printf '%s' "$URLS" | tr ',' '\n')"
+
+          echo >> "$summary"
+          echo "$reachable host(s) answered." >> "$summary"
+          if [ "$reachable" -eq 0 ]; then
+            echo "::error::None of the probed hosts answered. Wake a sleeping free app in a browser, or check the deploy."
+            exit 1
+          fi

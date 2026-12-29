@@ -42,9 +42,45 @@ def _session_secret() -> str:
             return generated
 
 
+def _public_base_url() -> str:
+    """Resolve the public origin used for OAuth redirects and secure cookies.
+
+    PUBLIC_BASE_URL always wins. When it is not set, the platform's own address
+    is used, so a first deploy on Render works before you copy the URL into the
+    environment. The final fallback is local development.
+    """
+    configured = os.environ.get("PUBLIC_BASE_URL", "").strip()
+    if configured:
+        return configured.rstrip("/")
+    for name in ("RENDER_EXTERNAL_URL", "AURAAI_PUBLIC_URL"):
+        value = os.environ.get(name, "").strip()
+        if value:
+            return value.rstrip("/")
+    return "http://localhost:8000"
+
+
+def _platform() -> str:
+    """Report the hosting platform so /api/health identifies a backup host."""
+    if os.environ.get("RENDER"):
+        return "render"
+    if os.environ.get("BLITZ") or os.environ.get("BLITZ_CLOUD"):
+        return "blitz.cloud"
+    return os.environ.get("AURAAI_PLATFORM", "self-hosted")
+
+
 SECRET_KEY = _session_secret()
 SESSION_MAX_AGE = 60 * 60 * 24 * 30
-PUBLIC_BASE_URL = os.environ.get("PUBLIC_BASE_URL", "http://localhost:8000").rstrip("/")
+PUBLIC_BASE_URL = _public_base_url()
+PLATFORM = _platform()
+# primary | backup | "" — a label for your own deployment order. It changes
+# nothing in the app's behaviour; it only appears in /api/health.
+DEPLOY_ROLE = os.environ.get("AURAAI_DEPLOY_ROLE", "").strip().lower()
+
+# Android wrapper (Trusted Web Activity). Set both values to serve
+# /.well-known/assetlinks.json so the wrapper opens without a browser bar.
+ANDROID_PACKAGE_NAME = os.environ.get("ANDROID_PACKAGE_NAME", "").strip()
+ANDROID_SHA256_CERT_FINGERPRINT = os.environ.get("ANDROID_SHA256_CERT_FINGERPRINT", "").strip()
+ANDROID_ASSETLINKS_JSON = os.environ.get("ANDROID_ASSETLINKS_JSON", "").strip()
 
 # Google sign-in and Google Workspace plugins share one OAuth client.
 GOOGLE_CLIENT_ID = os.environ.get("GOOGLE_CLIENT_ID", "")
