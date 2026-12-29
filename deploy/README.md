@@ -183,7 +183,7 @@ Findings from the 2026-12-29 review of `backend/app/providers.py`, and what chan
 
 | Finding | Effect | Change |
 | --- | --- | --- |
-| A total failure raised only "No configured model provider is currently available." | Users (and logs) could not tell which routes were tried or why each failed | `ProviderUnavailable` now lists up to four routes with a short reason, e.g. `Tried 2 route(s): free_ai: upstream error 429; kilo: …` |
+| A total failure raised only "No configured model provider is currently available." | Users (and logs) could not tell which routes were tried or why each failed | `ProviderUnavailable` now lists up to three routes with a short reason, e.g. `Tried 2 route(s): free_ai: upstream error 429; kilo: …` |
 | When every route was in a cooldown, the message was the same generic one | No hint that waiting helps | The router reports each cooling route with `retry in Ns`; the chat reply now says so |
 | Candidate ordering used `self.providers.index(provider)` | `Provider` is a dataclass with value equality, so two identical routes could be ordered wrongly | Ordering uses each route's declaration position, and the manual pick is moved by identity, not equality |
 | `_apply_env` used `next(...)` without a default | A renamed built-in route would raise `StopIteration` at startup instead of ignoring an unused variable | Missing routes are ignored |

@@ -164,10 +164,12 @@ class ProviderUnavailable(Exception):
     def __init__(self, errors: list[dict]):
         self.errors = errors
         summary = []
-        for error in errors[:4]:
+        for error in errors[:3]:
             key = str(error.get("provider", "route"))
             detail = str(error.get("error") or error.get("status") or "failed").strip()
-            summary.append(f"{key}: {detail[:90]}")
+            summary.append(f"{key}: {detail[:70]}")
+        if len(errors) > 3:
+            summary.append(f"and {len(errors) - 3} more")
         suffix = "; ".join(summary)
         base = "No configured model provider is currently available."
         super().__init__(f"{base} Tried {len(errors)} route(s): {suffix}" if suffix else base)
